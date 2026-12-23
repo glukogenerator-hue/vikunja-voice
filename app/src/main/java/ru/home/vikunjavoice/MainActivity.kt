@@ -90,6 +90,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -339,7 +342,102 @@ fun VoiceScreen(
     val activity = LocalContext.current as Activity
     val scope = rememberCoroutineScope()
 
+    suspend fun findTask(api: VikunjaApi, query: String): VikunjaTask? {
+        val list = api.tasks(prefs.projectId)
+        val q = query.lowercase(Locale("ru")).trim()
+        if (q.isEmpty()) return null
+        return list.firstOrNull { !it.done && it.title.lowercase(Locale("ru")).contains(q) }
+            ?: list.firstOrNull { it.title.lowercase(Locale("ru")).contains(q) }
+            ?: list.firstOrNull { it.title.isNotBlank() && q.contains(it.title.lowercase(Locale("ru"))) }
+    }
+
+    fun runCommand(command: VoiceCommand) {
+        sending = true
+        status = "Выполняю…"
+        statusColor = Palette.TextSub
+        scope.launch {
+            try {
+                val api = VikunjaApi(prefs.serverUrl, prefs.token)
+                when (command) {
+                    is VoiceCommand.Complete -> {
+                        val task = findTask(api, command.query)
+                        if (task == null) {
+                            status = "Не нашёл задачу «${command.query}»"
+                            statusColor = Palette.Amber
+                        } else {
+                            api.setDone(task.id, true)
+                            recognizedText = task.title
+                            dueText = null
+                            undoVisible = false
+                            status = "Выполнено ✓"
+                            statusColor = Palette.VioletHi
+                        }
+                    }
+                    is VoiceCommand.Remove -> {
+                        val task = findTask(api, command.query)
+                        if (task == null) {
+                            status = "Не нашёл задачу «${command.query}»"
+                            statusColor = Palette.Amber
+                        } else {
+                            api.deleteTask(task.id)
+                            recognizedText = task.title
+                            dueText = null
+                            undoVisible = false
+                            status = "Удалено ✓"
+                            statusColor = Palette.VioletHi
+                        }
+                    }
+                    is VoiceCommand.Move -> {
+                        val task = findTask(api, command.query)
+                        if (task == null) {
+                            status = "Не нашёл задачу «${command.query}»"
+                            statusColor = Palette.Amber
+                        } else {
+                            api.updateTask(task.id, task.title, command.dueIso)
+                            recognizedText = task.title
+                            dueText = command.dueLabel
+                            undoVisible = false
+                            status = "Перенесено ✓"
+                            statusColor = Palette.VioletHi
+                        }
+                    }
+                    VoiceCommand.ListToday -> {
+                        val today = LocalDate.now()
+                        val list = api.tasks(prefs.projectId).filter { !it.done }.filter { t ->
+                            t.dueDate?.let { raw ->
+                                runCatching {
+                                    Instant.parse(raw).atZone(ZoneId.systemDefault()).toLocalDate() == today
+                                }.getOrDefault(false)
+                            } == true
+                        }
+                        if (list.isEmpty()) {
+                            recognizedText = ""
+                            dueText = null
+                            status = "На сегодня задач нет"
+                            statusColor = Palette.TextSub
+                        } else {
+                            recognizedText = list.joinToString(" · ") { it.title }
+                            dueText = null
+                            status = "Задач на сегодня: ${list.size}"
+                            statusColor = Palette.VioletHi
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                status = "Ошибка: ${e.message}"
+                statusColor = Palette.Error
+            } finally {
+                sending = false
+            }
+        }
+    }
+
     fun submit(text: String) {
+        val command = VoiceCommandParser.parse(text)
+        if (command != null) {
+            runCommand(command)
+            return
+        }
         // Разбор полностью локальный: дата/время из фразы, чистый заголовок.
         val parsed = RussianDateParser.parse(text)
         recognizedText = parsed.title
@@ -365,9 +463,18 @@ fun VoiceScreen(
                     delay(6000)
                     if (lastCreatedId == id) undoVisible = false
                 }
-            } catch (e: Exception) {
+            } catch (e: ApiException) {
                 status = "Не отправлено: ${e.message}"
                 statusColor = Palette.Error
+            } catch (e: Exception) {
+                // Сеть недоступна — сохраняем и отправим, когда появится.
+                PendingQueue(activity.applicationContext).add(
+                    PendingTask(prefs.projectId, parsed.title, dueIso)
+                )
+                PendingUploadWorker.enqueue(activity.applicationContext)
+                undoVisible = false
+                status = "Нет сети — сохраню и отправлю позже"
+                statusColor = Palette.Amber
             } finally {
                 sending = false
             }

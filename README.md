@@ -1,90 +1,97 @@
 # Vikunja Voice
 
-Android-приложение: **говоришь задачу голосом — она появляется в [Vikunja](https://vikunja.io)**.
+Android app: **speak a task out loud — it appears in [Vikunja](https://vikunja.io)**.
 
-| Голос | Задачи |
+English · [Русский](README.ru.md)
+
+| Voice | Tasks |
 |:---:|:---:|
-| ![Голос](docs/screens/voice_screen.png) | ![Задачи](docs/screens/tasks_screen.png) |
+| ![Voice](docs/screens/voice_screen.png) | ![Tasks](docs/screens/tasks_screen.png) |
 
-## Как работает
+## How it works
 
-1. При первом запуске — экран подключения: адрес сервера Vikunja + API-токен.
-2. Приложение получает список проектов через `GET /api/v1/projects`, выбираешь нужный.
-3. Дальше — экран «Голос»: нажимаешь и держишь кнопку, говоришь, текст распознаётся
-   и уходит задачей в выбранный проект (`PUT /api/v1/projects/{id}/tasks`).
-4. Второй экран «Задачи»: список задач проекта; тап по строке — выполнено/не выполнено,
-   «×» — удалить с подтверждением. Смена проекта — тап по чипу сверху.
-5. Настройки (шестерёнка в шапке): адрес сервера, API-токен, «показывать выполненные».
+1. On first launch — a connection screen: your Vikunja server URL and API token.
+2. The app fetches the project list (`GET /api/v1/projects`) and you pick one.
+3. The **Voice** screen: hold the button, speak, release — the text is recognised and
+   sent as a task to the selected project (`PUT /api/v1/projects/{id}/tasks`).
+4. The **Tasks** screen: your project tasks. Tap a row to toggle done, **✎** to edit the title
+   or due date, **×** to delete (with confirmation). Tap the project chip to switch projects.
+5. **Settings** (gear icon): server URL, API token, show-completed toggle, reminder lead time.
 
-Распознавание речи — системное Android (`SpeechRecognizer`, `ru-RU`), озвучка ответов не нужна.
-План развития (даты из фразы через локальную LLM, офлайн-распознавание, виджет) — в [PLAN.md](PLAN.md).
+Speech recognition uses the built-in Android `SpeechRecognizer` (`ru-RU`); the app is entirely
+local except the STT step and the Vikunja API itself.
 
-## Скачать
+## Features
 
-Готовый подписанный APK — в [Releases](https://github.com/glukogenerator-hue/vikunja-voice/releases).
+- **Voice capture**: hold-to-talk with haptic feedback, live rings, waveform and a mascot whose
+  mouth follows your voice.
+- **Undo**: a just-created task can be cancelled for a few seconds.
+- **Local Russian date parser**: "tomorrow at 10", "day after tomorrow", "in 3 days",
+  "on Friday", "20 November", "in the morning / afternoon / evening", "in an hour and a half".
+- **Voice commands** over existing tasks: "выполни …" (complete), "удали …" (delete),
+  "перенеси … на завтра в 10" (reschedule), "что на сегодня" (list today's tasks).
+- **Tasks**: list, done toggle, editing (title and due date), delete, filters
+  (All / Overdue / Today), completed hidden by default.
+- **Reminders**: a WorkManager job checks due dates and posts notifications with
+  **Done** and **Snooze** actions; lead time is configurable in settings.
+- **Offline queue**: tasks created without a network connection are queued and sent later.
+- **Share target**: share text from any app → Vikunja task with parsed due date.
+- **Launcher shortcut** "New task" and **widgets**: 1×1 quick record and 2×2 upcoming tasks.
+- **Project cache**: projects are cached and refreshed in the background.
 
-Релиз подписан отдельным ключом (`keystore.properties`, в git не попадает), поэтому установить
-его поверх debug-сборки нельзя — сначала удали debug-версию (настройки сервера/токена сбросятся).
+## Download
 
-## Релизы
+Signed APKs are on the [Releases](https://github.com/glukogenerator-hue/vikunja-voice/releases) page.
 
-Тег `v*` запускает GitHub Actions: сборка подписанного APK и публикация релиза.
+The release is signed with a separate key (`keystore.properties`, not committed), so it cannot
+be installed over a debug build — uninstall the debug version first (server settings reset).
+
+## Releases
+
+Pushing a `v*` tag runs GitHub Actions: unit tests, signed release build and release publishing.
 
 ```bash
 git tag v0.14
 git push origin v0.14
 ```
 
-Подпись берётся из секретов репозитория: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
-`KEY_ALIAS`, `KEY_PASSWORD` (см. `.github/workflows/release.yml`).
+Signing secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`
+(see `.github/workflows/release.yml`).
 
-## Возможности
+## Build
 
-- **Голосом**: держишь кнопку — говоришь, отпустил — задача ушла в Vikunja.
-- **Отмена**: после создания несколько секунд доступна кнопка «Отменить».
-- **Даты из фразы** локально: «завтра в 10», «послезавтра», «через 3 дня», «в пятницу»,
-  «20 ноября», «утром/днём/вечером», «через полтора часа».
-- **Задачи**: список проекта, отметка «выполнено», удаление, фильтры «Просроченные / Сегодня»,
-  выполненные скрыты по умолчанию.
-- **Напоминания**: раз в 30 минут проверяются близкие сроки, приходит уведомление.
-- **Поделиться текстом** из любого приложения → задача (с разбором даты).
-- **Ярлык** «Новая задача» (долгий тап по иконке) и **виджет 1×1** — сразу запись.
-
-## Кэш проектов
-
-Список проектов кэшируется в `SharedPreferences` (привязан к адресу сервера) и обновляется
-в фоне через WorkManager: раз в 6 часов, а также при запуске, если кэш старше 3 часов.
-Диалог выбора проекта показывает кэш сразу и тихо подтягивает свежий список — работает и без сети.
-
-## Сборка
-
-Нужны JDK 17 и Android SDK (platform 34, build-tools 34.0.0). Android Studio не обязателен:
+Requires JDK 17 and the Android SDK (platform 34, build-tools 34.0.0). Android Studio is optional:
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17
-/path/to/gradle-8.6/bin/gradle assembleDebug
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
 ```
 
-APK появится в `app/build/outputs/apk/debug/app-debug.apk`.
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Стек
+## Stack
 
-Kotlin · Jetpack Compose (Material 3) · OkHttp · coroutines · SharedPreferences.
+Kotlin · Jetpack Compose (Material 3) · OkHttp · coroutines · WorkManager · SharedPreferences.
 minSdk 26, targetSdk 34.
 
-## API Vikunja: особенности
+## Vikunja API notes
 
-- Задача создаётся **методом PUT**, `POST` возвращает 405.
-- В списке проектов приходят виртуальные пункты с отрицательными id
-  (Favorites, Приоритетные задачи) — приложение их фильтрует.
-- Токен создаётся в Vikunja: Settings → API Tokens (scopes: Projects read, Tasks create).
+- Creating a task uses **PUT**; `POST` returns 405.
+- Task updates reset fields that are not sent, so the app always sends both title and due date.
+- The project list includes virtual entries with negative ids (Favorites, Priority) — filtered out.
+- The token is created in Vikunja: Settings → API Tokens (scopes: Projects read, Tasks create).
 
-Проверка API из консоли:
+Quick API check from the console:
 
 ```bash
 VIKUNJA_URL=https://vikunja.example.com VIKUNJA_TOKEN=tk_... python tools/check_api.py
 ```
 
-## Дизайн
+## Design
 
-Философия и палитра — [design/DESIGN.md](design/DESIGN.md), состояния мордочки — `design/face_states.png`.
+Palette and philosophy — [design/DESIGN.md](design/DESIGN.md); mascot states — `design/face_states.png`.
+
+## License
+
+[MIT](LICENSE)

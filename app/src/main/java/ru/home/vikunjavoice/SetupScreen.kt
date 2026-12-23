@@ -82,8 +82,8 @@ fun SetupScreen(prefs: Prefs, onDone: () -> Unit) {
 
     fun save() {
         val project = selected ?: return
-        prefs.serverUrl = serverUrl.trim()
-        prefs.token = token.trim()
+        prefs.serverUrl = InputSanitizer.normalizeServerUrl(serverUrl)
+        prefs.token = InputSanitizer.cleanToken(token)
         prefs.projectId = project.id
         prefs.projectTitle = project.title
         onDone()
@@ -128,7 +128,7 @@ fun SetupScreen(prefs: Prefs, onDone: () -> Unit) {
 
         OutlinedTextField(
             value = serverUrl,
-            onValueChange = { serverUrl = it },
+            onValueChange = { serverUrl = it.filter { ch -> !ch.isWhitespace() } },
             label = { Text("Адрес сервера") },
             placeholder = { Text("http://192.168.1.10:3456") },
             singleLine = true,
@@ -139,8 +139,8 @@ fun SetupScreen(prefs: Prefs, onDone: () -> Unit) {
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedTextField(
             value = token,
-            onValueChange = { token = it },
-            label = { Text("API-токен") },
+            onValueChange = { token = InputSanitizer.cleanToken(it) },
+            label = { Text("API-токен (латиница, без пробелов)") },
             placeholder = { Text("tk_…") },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),

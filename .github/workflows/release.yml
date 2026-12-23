@@ -47,6 +47,9 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --console=plain
+
       - name: Build signed release APK
         run: ./gradlew assembleRelease --no-daemon --console=plain
 

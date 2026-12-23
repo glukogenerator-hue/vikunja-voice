@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +56,7 @@ fun ShareScreen(prefs: Prefs, sharedText: String, onDone: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val dueLabel = parsed.due?.format(
         DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale("ru"))
@@ -77,8 +79,16 @@ fun ShareScreen(prefs: Prefs, sharedText: String, onDone: () -> Unit) {
                 status = "Задача создана ✓"
                 delay(700)
                 onDone()
-            } catch (e: Exception) {
+            } catch (e: ApiException) {
                 error = e.message ?: "Не удалось создать задачу"
+            } catch (e: Exception) {
+                PendingQueue(context.applicationContext).add(
+                    PendingTask(prefs.projectId, title.trim(), dueIso)
+                )
+                PendingUploadWorker.enqueue(context.applicationContext)
+                status = "Нет сети — сохраню и отправлю позже"
+                delay(900)
+                onDone()
             } finally {
                 sending = false
             }

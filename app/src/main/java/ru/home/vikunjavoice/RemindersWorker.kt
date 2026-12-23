@@ -19,7 +19,11 @@ class RemindersWorker(
         if (prefs.serverUrl.isBlank() || prefs.token.isBlank()) return Result.success()
 
         val now = Instant.now()
-        val horizon = now.plusSeconds(35 * 60)
+        val remindBefore = prefs.remindBeforeMinutes.coerceIn(5, 240)
+        // Воркер ходит раз в 30 минут, поэтому окно не меньше интервала,
+        // иначе можно пропустить ближайший дедлайн.
+        val horizonMinutes = maxOf(remindBefore, 30) + 5
+        val horizon = now.plusSeconds(horizonMinutes * 60L)
         return try {
             val tasks = VikunjaApi(prefs.serverUrl, prefs.token).tasksDueBefore(horizon.toString())
             val projects = ProjectsCache(applicationContext)
@@ -33,6 +37,7 @@ class RemindersWorker(
                     ?: return@forEach
                 // Старое просроченное не спамим — только то, что наступило недавно.
                 if (due.isBefore(now.minusSeconds(2 * 3600))) return@forEach
+                if (store.snoozeUntil(task.id, task.dueDate) > now.toEpochMilli()) return@forEach
                 if (store.isNotified(task.id, task.dueDate)) return@forEach
 
                 val dueText = due.atZone(ZoneId.systemDefault()).format(format)
@@ -41,8 +46,9 @@ class RemindersWorker(
                 val body = if (due.isBefore(now)) "Просрочено: $dueText$suffix"
                 else "Срок $dueText$suffix"
 
-                Notifications.notifyDue(applicationContext, task.id, task.title, body)
+                Notifications.notifyDue(applicationContext, task.id, task.title, body, task.dueDate)
                 store.mark(task.id, task.dueDate)
+                store.clearSnooze(task.id, task.dueDate)
             }
             Result.success()
         } catch (e: Exception) {

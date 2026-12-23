@@ -32,11 +32,23 @@ class ApiException(message: String) : Exception(message)
 
 /** Минимальный клиент Vikunja API: список проектов и создание задачи. */
 class VikunjaApi(serverUrl: String, private val token: String) {
-    private val base = serverUrl.trim().trimEnd('/')
+    private val base = InputSanitizer.normalizeServerUrl(serverUrl)
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    init {
+        if (token.isBlank()) {
+            throw ApiException("Пустой API-токен")
+        }
+        if (token.any { it.code !in 33..126 }) {
+            throw ApiException(
+                "В токене есть недопустимые символы (кириллица или пробелы) — " +
+                    "проверь раскладку и вставь токен заново"
+            )
+        }
+    }
 
     suspend fun projects(): List<VikunjaProject> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -168,6 +180,23 @@ class VikunjaApi(serverUrl: String, private val token: String) {
         }
         out
     }
+
+    /** Обновить название и срок задачи. Vikunja при частичном апдейте сбрасывает поля, поэтому шлём оба. */
+    suspend fun updateTask(taskId: Long, title: String, dueIso: String?): Unit =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("title", title)
+                .put("due_date", dueIso ?: "0001-01-01T00:00:00Z")
+            val request = Request.Builder()
+                .url("$base/api/v1/tasks/$taskId")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw ApiException(describe(response.code, body))
+            }
+        }
 
     /** Отметить задачу выполненной/невыполненной. */
     suspend fun setDone(taskId: Long, done: Boolean): Unit = withContext(Dispatchers.IO) {

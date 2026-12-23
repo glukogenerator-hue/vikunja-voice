@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -49,6 +50,7 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
     var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
     var token by remember { mutableStateOf(prefs.token) }
     var showCompleted by remember { mutableStateOf(prefs.showCompleted) }
+    var remindBefore by remember { mutableStateOf(prefs.remindBeforeMinutes) }
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
@@ -64,9 +66,10 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
         saving = true
         isError = false
         scope.launch {
-            prefs.serverUrl = serverUrl.trim()
-            prefs.token = token.trim()
+            prefs.serverUrl = InputSanitizer.normalizeServerUrl(serverUrl)
+            prefs.token = InputSanitizer.cleanToken(token)
             prefs.showCompleted = showCompleted
+            prefs.remindBeforeMinutes = remindBefore
             try {
                 val list = VikunjaApi(prefs.serverUrl, prefs.token).projects()
                 ProjectsCache(context.applicationContext).save(prefs.serverUrl, list)
@@ -123,7 +126,7 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
             Spacer(modifier = Modifier.height(20.dp))
             OutlinedTextField(
                 value = serverUrl,
-                onValueChange = { serverUrl = it },
+                onValueChange = { serverUrl = it.filter { ch -> !ch.isWhitespace() } },
                 label = { Text("Адрес сервера") },
                 placeholder = { Text("https://task.example.ru") },
                 singleLine = true,
@@ -134,8 +137,8 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = token,
-                onValueChange = { token = it },
-                label = { Text("API-токен") },
+                onValueChange = { token = InputSanitizer.cleanToken(it) },
+                label = { Text("API-токен (латиница, без пробелов)") },
                 placeholder = { Text("tk_…") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
@@ -163,6 +166,36 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
                         uncheckedTrackColor = Palette.CardBorder,
                     ),
                 )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(text = "Напоминать за", fontSize = 13.sp, color = Palette.TextSub)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(15 to "15 мин", 30 to "30 мин", 60 to "1 час", 120 to "2 часа")
+                    .forEach { (minutes, label) ->
+                        val selected = remindBefore == minutes
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) Palette.VioletHi.copy(alpha = 0.16f)
+                                    else Color.Transparent
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) Palette.VioletHi else Palette.CardBorder,
+                                    RoundedCornerShape(14.dp),
+                                )
+                                .clickable { remindBefore = minutes }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                color = if (selected) Palette.VioletHi else Palette.TextSub,
+                            )
+                        }
+                    }
             }
             Spacer(modifier = Modifier.height(16.dp))
             Button(

@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +51,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -72,9 +76,12 @@ fun TasksScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var toDelete by remember { mutableStateOf<VikunjaTask?>(null) }
+    var editing by remember { mutableStateOf<VikunjaTask?>(null) }
     var showCompleted by remember(settingsRevision) { mutableStateOf(prefs.showCompleted) }
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val cache = remember { TasksCache(context.applicationContext) }
     val api = remember { VikunjaApi(prefs.serverUrl, prefs.token) }
 
     LaunchedEffect(projectKey, reloadKey, settingsRevision) {
@@ -86,6 +93,28 @@ fun TasksScreen(
             error = e.message ?: "Не удалось загрузить задачи"
         } finally {
             loading = false
+        }
+    }
+
+    // Держим кэш задач в актуальном состоянии — его показывает виджет 2×2.
+    LaunchedEffect(tasks, projectLabel) {
+        if (tasks.isNotEmpty() || (error == null && !loading)) {
+            cache.save(projectLabel, tasks)
+            TasksWidgetProvider.updateAll(context.applicationContext)
+        }
+    }
+
+    fun edit(task: VikunjaTask, newTitle: String, dueIso: String?) {
+        tasks = tasks.map {
+            if (it.id == task.id) it.copy(title = newTitle, dueDate = dueIso) else it
+        }
+        scope.launch {
+            try {
+                api.updateTask(task.id, newTitle, dueIso)
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось сохранить задачу"
+                reloadKey++
+            }
         }
     }
 
@@ -258,6 +287,7 @@ fun TasksScreen(
                         TaskRow(
                             task = task,
                             onToggle = { toggle(task) },
+                            onEdit = { editing = task },
                             onDelete = { toDelete = task },
                         )
                     }
@@ -313,11 +343,27 @@ fun TasksScreen(
                 },
             )
         }
+
+        editing?.let { task ->
+            TaskEditDialog(
+                task = task,
+                onDismiss = { editing = null },
+                onSave = { newTitle, dueIso ->
+                    edit(task, newTitle, dueIso)
+                    editing = null
+                },
+            )
+        }
     }
 }
 
 @Composable
-private fun TaskRow(task: VikunjaTask, onToggle: () -> Unit, onDelete: () -> Unit) {
+private fun TaskRow(
+    task: VikunjaTask,
+    onToggle: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = Palette.CardBg,
@@ -371,7 +417,16 @@ private fun TaskRow(task: VikunjaTask, onToggle: () -> Unit, onDelete: () -> Uni
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "✎",
+                fontSize = 16.sp,
+                color = Palette.TextDim,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onEdit)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
             Text(
                 text = "×",
                 fontSize = 22.sp,
@@ -379,10 +434,113 @@ private fun TaskRow(task: VikunjaTask, onToggle: () -> Unit, onDelete: () -> Uni
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onDelete)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
     }
+}
+
+/** Правка названия и срока задачи. Срок можно вводить словами: «завтра в 10». */
+@Composable
+private fun TaskEditDialog(
+    task: VikunjaTask,
+    onDismiss: () -> Unit,
+    onSave: (title: String, dueIso: String?) -> Unit,
+) {
+    var title by remember(task.id) { mutableStateOf(task.title) }
+    val initialDue = remember(task.id) {
+        task.dueDate?.let { iso ->
+            runCatching {
+                Instant.parse(iso)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("d MMMM 'в' HH:mm", Locale("ru")))
+            }.getOrDefault("")
+        } ?: ""
+    }
+    var dueInput by remember(task.id) { mutableStateOf(initialDue) }
+    var error by remember(task.id) { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.CardBg,
+        titleContentColor = Palette.TextMain,
+        textContentColor = Palette.TextSub,
+        title = { Text(text = "Правка задачи", fontSize = 18.sp) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Название") },
+                    singleLine = false,
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Palette.VioletHi,
+                        unfocusedBorderColor = Palette.CardBorder,
+                        focusedLabelColor = Palette.VioletHi,
+                        unfocusedLabelColor = Palette.TextSub,
+                        cursorColor = Palette.VioletHi,
+                        focusedTextColor = Palette.TextMain,
+                        unfocusedTextColor = Palette.TextMain,
+                        focusedContainerColor = Palette.BgTop,
+                        unfocusedContainerColor = Palette.BgTop,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = dueInput,
+                    onValueChange = { dueInput = it },
+                    label = { Text("Срок: завтра в 10, 25 декабря в 15:00") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Palette.VioletHi,
+                        unfocusedBorderColor = Palette.CardBorder,
+                        focusedLabelColor = Palette.VioletHi,
+                        unfocusedLabelColor = Palette.TextSub,
+                        cursorColor = Palette.VioletHi,
+                        focusedTextColor = Palette.TextMain,
+                        unfocusedTextColor = Palette.TextMain,
+                        focusedContainerColor = Palette.BgTop,
+                        unfocusedContainerColor = Palette.BgTop,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = it, fontSize = 12.sp, color = Palette.Error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (title.isBlank()) {
+                    error = "Название пустое"
+                    return@TextButton
+                }
+                val dueTrim = dueInput.trim()
+                if (dueTrim.isEmpty()) {
+                    onSave(title.trim(), null)
+                } else {
+                    val due = RussianDateParser.parse(dueTrim).due
+                    if (due == null) {
+                        error = "Не понял дату. Пример: завтра в 10"
+                    } else {
+                        val iso = due.withZoneSameInstant(ZoneOffset.UTC)
+                            .format(DateTimeFormatter.ISO_INSTANT)
+                        onSave(title.trim(), iso)
+                    }
+                }
+            }) {
+                Text(text = "Сохранить", color = Palette.VioletHi)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Отмена", color = Palette.TextSub)
+            }
+        },
+    )
 }
 
 /** Строка срока: текст и признак «просрочено». */

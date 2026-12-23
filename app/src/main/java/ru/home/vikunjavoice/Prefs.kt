@@ -27,6 +27,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_completed", false)
         set(value) = sp.edit().putBoolean("show_completed", value).apply()
 
+    /** За сколько минут до срока напоминать (15 / 30 / 60 / 120). */
+    var remindBeforeMinutes: Int
+        get() = sp.getInt("remind_before_min", 30)
+        set(value) = sp.edit().putInt("remind_before_min", value).apply()
+
     val configured: Boolean
         get() = serverUrl.isNotBlank() && token.isNotBlank() && projectId > 0
 }
